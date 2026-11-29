@@ -1,0 +1,53 @@
+# Local: only db + redis are needed (run the API with uvicorn on your machine).
+#   docker compose up -d db redis
+# Server (Ubuntu): docker compose --profile app up -d --build
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: kahani
+      POSTGRES_PASSWORD: kahani
+      POSTGRES_DB: kahani
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kahani"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+
+  api:
+    profiles: ["app"]
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://kahani:kahani@db:5432/kahani
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_DIR: /srv/media
+    volumes: ["media:/srv/media"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    ports: ["8000:8000"]
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2"
+
+  worker:
+    profiles: ["app"]
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://kahani:kahani@db:5432/kahani
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_DIR: /srv/media
+    volumes: ["media:/srv/media"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    command: arq app.workers.worker.WorkerSettings
+
+volumes:
+  pgdata:
+  media:
