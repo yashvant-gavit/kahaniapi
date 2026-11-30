@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core.config import get_settings
 
 from app.api import admin, ads, config, devices, premium, events, favourites, feed, generate, series, video, news, cartoon, stylize
+from app.shayaribox.api import router as shayaribox_router
 
 logging.basicConfig(level=logging.INFO)
 
@@ -15,6 +16,9 @@ app = FastAPI(title="Kahani Backend", version="0.1.0")
 
 for r in (devices.router, feed.router, events.router, favourites.router, generate.router, series.router, video.router, news.router, cartoon.router, stylize.router, config.router, premium.router, ads.router, ads.admin_router, admin.router):
     app.include_router(r)
+
+# ShayariBox app APIs live in app/shayaribox (own routes, schemas, services, sb_* tables)
+app.include_router(shayaribox_router)
 
 
 @app.get("/health", tags=["meta"])
