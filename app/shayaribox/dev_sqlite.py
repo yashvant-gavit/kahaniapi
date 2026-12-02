@@ -3,8 +3,8 @@
     python -m app.shayaribox.dev_sqlite      # needs DATABASE_URL=sqlite+aiosqlite:///./local_dev.db in .env
 
 The old Kahani migrations use ALTER constraint, which SQLite cannot do, so the Kahani tables are created from the
-models and stamped at 0008; then the real ShayariBox migration (0009) runs through Alembic. With Postgres just run
-`alembic upgrade head` instead.
+models and stamped at 0008; then the real ShayariBox migrations (0009+) run through Alembic. Run it again after
+pulling new migrations: an existing database is only upgraded. With Postgres just run `alembic upgrade head` instead.
 """
 import asyncio
 import subprocess
@@ -35,11 +35,9 @@ def main() -> int:
     if not get_settings().database_url.startswith("sqlite"):
         print("DATABASE_URL is not SQLite: use `alembic upgrade head`.")
         return 2
-    if not asyncio.run(_create_kahani_tables()):
-        print("Local database is already set up.")
-        return 0
     alembic = [sys.executable, "-m", "alembic"]
-    subprocess.run([*alembic, "stamp", "0008"], check=True)
+    if asyncio.run(_create_kahani_tables()):
+        subprocess.run([*alembic, "stamp", "0008"], check=True)
     subprocess.run([*alembic, "upgrade", "head"], check=True)
     return 0
 

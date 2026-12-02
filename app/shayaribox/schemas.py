@@ -1,7 +1,9 @@
 import re
-from typing import Literal
+import uuid
+from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
 ContentType = Literal["shayari", "quote", "joke", "muhavara", "paheli"]
@@ -148,3 +150,131 @@ class TruthDareIn(_Camel):
 
 class AddedOut(_Camel):
     added: int
+
+
+# ---- accounts and coins ----
+
+GameId = Literal["coin_flip", "seven_up_down", "khazana"]
+SpendPurpose = Literal["love_calculator", "adult_unlock"]
+Passkey = Annotated[str, Field(pattern=r"^[0-9]{4}$")]
+RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
+PersonName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class CoinConfigOut(_Camel):
+    welcome_coins: int
+    daily_bonus_coins: int
+    ad_reward_coins: int
+    love_calculator_cost: int
+    adult_unlock_cost: int
+    bets: list[int]
+    min_age: int
+    games: dict[str, dict[str, int]]  # game -> pick -> coins back per coin staked (best case for khazana)
+
+
+class SignupIn(_Camel):
+    phone: str = Field(min_length=10, max_length=20)
+    passkey: Passkey
+    name: PersonName
+    age: int = Field(ge=1, le=120)
+
+
+class LoginIn(_Camel):
+    phone: str = Field(min_length=10, max_length=20)
+    passkey: Passkey
+
+
+class PasskeyIn(_Camel):
+    passkey: Passkey
+
+
+class ProfileIn(_Camel):
+    name: PersonName
+
+
+class UserOut(_Camel):
+    id: uuid.UUID
+    phone: str
+    name: str
+    age: int
+    created_at: datetime
+
+
+class WalletOut(_Camel):
+    balance: int
+    streak: int
+    best_streak: int
+    played: int
+    won: int
+    lost: int
+    coins_won: int
+    coins_lost: int
+    can_claim_daily_bonus: bool
+
+
+class AccountOut(_Camel):
+    user: UserOut
+    wallet: WalletOut
+
+
+class SessionOut(AccountOut):
+    session_token: str  # send as X-User-Token
+
+
+class SpendIn(_Camel):
+    request_id: RequestId
+    purpose: SpendPurpose
+
+
+class PlayIn(_Camel):
+    request_id: RequestId
+    game: GameId
+    bet: int
+    pick: str = Field(min_length=1, max_length=16)
+
+
+class RoundOut(_Camel):
+    id: uuid.UUID
+    game: GameId
+    bet: int
+    pick: str
+    outcome: str
+    details: dict
+    result: Literal["win", "lose", "draw"]
+    delta: int
+    played_at: datetime
+
+
+class PlayOut(_Camel):
+    round: RoundOut
+    wallet: WalletOut
+
+
+class TxnOut(_Camel):
+    id: int
+    kind: str
+    amount: int
+    balance_after: int
+    created_at: datetime
+    round: RoundOut | None
+
+
+class TxnPageOut(_Camel):
+    data: list[TxnOut]
+    page: int
+    page_size: int
+    total: int
+    total_pages: int
+    has_more: bool
+
+
+class AdStartOut(_Camel):
+    nonce: str  # -> ServerSideVerificationOptions.customData
+    user_id: str  # -> ServerSideVerificationOptions.userId
+    coins: int
+
+
+class AdStatusOut(_Camel):
+    status: Literal["pending", "credited"]
+    coins: int
+    wallet: WalletOut

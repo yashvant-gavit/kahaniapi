@@ -25,7 +25,8 @@ Every sample below is copied from a real response of the local server, not writt
 | Content team (no app screen) | admin only | `PUT/POST/PATCH /v1/shayaribox/admin/...` |
 
 Features that need **no API** (checked in code, they are fully on-device):
-favourites (Isar), creator/editor, love calculator + history (Isar), coin flip, dice, spin wheel, tap battle, coin wallet,
+favourites (Isar), creator/editor, love calculator maths + history (Isar; only its coin price uses the API), friendly
+coin flip, dice, spin wheel, tap battle,
 profile (SharedPreferences), themes, Explore poets (static `poets_data.dart` + Wikipedia web view).
 
 ## 3. Common rules
@@ -450,3 +451,84 @@ Authorization: Bearer <token>
 {"detail": "Token invalid"}
 {"detail": "Device not found"}
 ```
+
+## Accounts and coins (migration 0010)
+
+The server owns every balance, price and game result; the app only shows them.
+There is no offline fallback. Friendly Coin Flip (0 coins) never calls the API.
+
+Every request needs the device `Authorization` header. Routes marked 🔑 also need
+`X-User-Token: <sessionToken>` from signup/login. That token only works together
+with the same device's token. The app keeps it in the Android Keystore / iOS
+Keychain, never stores the passkey, and refuses these calls in PROD until the
+base URL is `https://`.
+
+| Method and path (`/v1/shayaribox` + …) | Body | Returns |
+| --- | --- | --- |
+| `GET /coins/config` | | prices, rewards, bets, payouts |
+| `POST /auth/signup` | `phone, passkey, name, age` | `201` account + `sessionToken` (+100 coins) |
+| `POST /auth/login` | `phone, passkey` | account + `sessionToken` |
+| `POST /auth/logout` 🔑 | | `204` |
+| `GET /me` 🔑 | | account |
+| `PATCH /me` 🔑 | `name` | account |
+| `POST /me/delete` 🔑 | `passkey` | `204`, erases personal data and history |
+| `GET /wallet/transactions?page=1&pageSize=20` 🔑 | | coin history, newest first |
+| `POST /wallet/daily-bonus` 🔑 | | wallet (+50, once per IST day) |
+| `POST /wallet/spend` 🔑 | `requestId, purpose` | wallet |
+| `POST /games/rounds` 🔑 | `requestId, game, bet, pick` | round + wallet |
+| `POST /ads/rewarded/start` 🔑 | | `nonce, userId, coins` |
+| `GET /ads/rewarded/{nonce}` 🔑 | | `status` (`pending`/`credited`), `coins`, wallet |
+| `POST /ads/rewarded/{nonce}/dev-complete` 🔑 | | local testing only, `404` in production |
+| `GET /ads/admob/ssv` | | called by Google (signed), no tokens |
+
+- `phone`: Indian mobile number, stored as `+91XXXXXXXXXX`. `passkey`: 4 digits, not like
+  `1111`, `1234` or `4321`. `age`: 18 or more.
+- `purpose`: `love_calculator` (10 coins) or `adult_unlock` (100 coins).
+- `requestId`: 8..64 characters of `A-Z a-z 0-9 _ -`, new for every action. Sending the
+  same one again returns the first result and never charges twice.
+- `bet`: 10, 25, 50 or 100.
+
+| `game` | `pick` | Comes back (stake included) |
+| --- | --- | --- |
+| `coin_flip` | `heads`, `tails` | 2x |
+| `seven_up_down` | `down` (2–6), `seven`, `up` (8–12) | 2x, 5x, 2x |
+| `khazana` | `1`..`6` | one box each of 3x, 2x, 1x; three boxes of 0x |
+
+```json
+{
+  "round": {
+    "id": "…", "game": "seven_up_down", "bet": 10, "pick": "up", "outcome": "seven",
+    "details": {"dice": [3, 4]}, "result": "lose", "delta": -10, "playedAt": "2026-12-01T12:48:40Z"
+  },
+  "wallet": {
+    "balance": 215, "streak": 0, "bestStreak": 1, "played": 4, "won": 1, "lost": 2,
+    "coinsWon": 100, "coinsLost": 35, "canClaimDailyBonus": true
+  }
+}
+```
+
+`result` is `win`, `lose` or `draw` (bet returned). An account is
+`{"user": {id, phone, name, age, createdAt}, "wallet": {...}}`. A history entry is
+`{id, kind, amount, balanceAfter, createdAt, round|null}` with `kind` = `welcome`,
+`daily_bonus`, `ad_reward`, `bet`, `love_calculator` or `adult_unlock`.
+
+**Ads:** the app calls `start`, shows the ad with `userId` and `nonce`, then polls the
+status. Only Google's signed callback adds the 50 coins, once per ad. Ads are offered
+below 100 coins, up to 20 a day.
+
+**Errors** are `{"detail": {"code", "message", ...}}`:
+
+| Status | `code` |
+| --- | --- |
+| 401 | `login_required`, `invalid_credentials` |
+| 403 | `underage`, `wrong_passkey` |
+| 404 | `reward_not_found` |
+| 409 | `phone_taken`, `insufficient_coins` (+ `needed`), `bonus_claimed`, `request_conflict`, `enough_coins` |
+| 422 | `invalid_phone`, `weak_passkey`, `invalid_bet`, `invalid_pick` |
+| 429 | `account_locked` (+ `retryAfterSeconds`), `signup_limit`, `ad_limit` |
+| 503 | `accounts_unavailable` (production without `SB_PASSKEY_PEPPER`) |
+
+Five wrong passkeys lock the account for 15 minutes, the next five for 1 hour, then 24 hours each time.
+
+This section is written from the schemas and checked by `tests/test_shayaribox_coins.py`.
+Production checklist: `RUN_LOCAL.md`.
